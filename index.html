@@ -182,6 +182,10 @@ async function decUrl(c){
 /* Dispositivos */
 let devices={};
 const fmtDate=ms=>ms?new Date(ms).toLocaleDateString('pt-BR'):'-';
+function deviceLocation(d){
+  const city=String(d.city||d.cityName||'').trim(),region=String(d.region||d.cityRegion||'').trim();
+  return city?[city,region].filter(Boolean).join(' / '):'Cidade da conexão não informada';
+}
 async function loadDevices(){
   const el=$('t-devices'); el.innerHTML='<p class="mu">Carregando...</p>';
   try{devices=await db('GET','devices')||{}}catch(e){el.innerHTML='<p class="er">'+esc(e.message)+'</p>';return}
@@ -192,7 +196,7 @@ function renderDevices(){
   const now=Date.now();
   const rows=Object.entries(devices).filter(([id,d])=>{
     if(!d||typeof d!=='object'||d.deleted)return false;
-    const c=d.customer||{};return !q||[id,d.name,d.platform,d.appVersion,c.fullName,c.clientCode,c.phone].join(' ').toLowerCase().includes(q)
+    const c=d.customer||{};return !q||[id,d.name,d.platform,d.appVersion,deviceLocation(d),c.fullName,c.clientCode,c.phone].join(' ').toLowerCase().includes(q)
   }).sort((a,b)=>(b[1].lastSeen||0)-(a[1].lastSeen||0)).map(([id,d])=>{
     const c=d.customer||{};const on=d.lastSeen&&now-d.lastSeen<5*60*1000;const exp=Number(d.licenseExpiresAt)||0;
     const daysLeft=exp>now?Math.floor((exp-now)/864e5)+1:0;
@@ -201,6 +205,7 @@ function renderDevices(){
     const licenseText=exp===0&&d.authorized?'Sem vencimento':daysLeft>0?`${daysLeft} dias restantes`:exp>0?'Contrato vencido':'Sem contrato';
     return `<tr><td><b>${esc(d.name||'Dispositivo')}</b><br><span class="mu">${esc(id.slice(0,18))} • ${esc(d.platform||'')} ${esc(d.appVersion||'')}</span></td>
     <td>${esc(c.fullName||'-')}<br><span class="mu">${esc(c.clientCode||'')}</span></td>
+    <td>${esc(deviceLocation(d))}</td>
     <td><span class="tag ${isWeb?'ok':'mu'}">${isWeb?'WEB':esc(rawPlatform||'APP')}</span></td>
     <td><span class="tag ${on?'ok':'mu'}">${on?'ONLINE':'offline'}</span></td>
     <td><span class="tag ${d.authorized?'ok':'er'}">${d.authorized?'Liberado':'Bloqueado'}</span><br><span class="mu">${esc(licenseText)} • até ${fmtDate(exp)}</span></td>
@@ -208,8 +213,8 @@ function renderDevices(){
     <td class="row"><button data-a="auth" data-id="${esc(id)}">${d.authorized?'Bloquear':'Liberar'}</button>
     <button data-a="add30" data-id="${esc(id)}">+30d</button>
     <button data-a="adult" data-id="${esc(id)}">+18</button></td></tr>`}).join('');
-  $('t-devices').innerHTML=`<div class="card row"><input id="dq" placeholder="Buscar por nome, cliente, código..." value="${esc(q)}" style="max-width:340px"><button id="dr">Atualizar</button><span class="mu">${Object.keys(devices).length} dispositivos</span></div>
-  <div class="card tbl"><table><tr><th>Aparelho</th><th>Cliente</th><th>Modo</th><th>Status</th><th>Licença</th><th>Adulto</th><th>Ações</th></tr>${rows||'<tr><td colspan=7 class="mu">Nenhum dispositivo.</td></tr>'}</table></div>`;
+  $('t-devices').innerHTML=`<div class="card row"><input id="dq" placeholder="Buscar por nome, cliente, cidade..." value="${esc(q)}" style="max-width:340px"><button id="dr">Atualizar</button><span class="mu">${Object.keys(devices).length} dispositivos</span></div>
+  <div class="card tbl"><table><tr><th>Aparelho</th><th>Cliente</th><th>Cidade da conexão</th><th>Modo</th><th>Status</th><th>Licença</th><th>Adulto</th><th>Ações</th></tr>${rows||'<tr><td colspan=8 class="mu">Nenhum dispositivo.</td></tr>'}</table></div>`;
   const dq=$('dq');dq.oninput=()=>{renderDevices();const n=$('dq');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
   $('dr').onclick=loadDevices;
   $('t-devices').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>deviceAction(b.dataset.a,b.dataset.id));
@@ -266,7 +271,7 @@ function renderPF(){
   const q=pfQ.trim().toLowerCase(),all=liveDevs();
   const reg=all.filter(([,d])=>isReg(d.customer));
   const uniq=new Set(reg.map(([id,d])=>clientKey(id,d.customer)));
-  const match=(id,d)=>{const c=d.customer||{};return !q||[d.name,id,c.fullName,c.cpf,c.clientCode,c.phone,c.email,c.city].join(' ').toLowerCase().includes(q)};
+  const match=(id,d)=>{const c=d.customer||{};return !q||[d.name,id,c.fullName,c.cpf,c.clientCode,c.phone,c.email,c.city,deviceLocation(d)].join(' ').toLowerCase().includes(q)};
   const nm=d=>String((d.customer||{}).fullName||'').toLowerCase();
   let devs=all.filter(([id,d])=>match(id,d)).sort((a,b)=>(!nm(a[1])-!nm(b[1]))||nm(a[1]).localeCompare(nm(b[1]))||((b[1].lastSeen||0)-(a[1].lastSeen||0)));
   if(pfFilter==='ONLINE')devs=devs.filter(([,d])=>isOnline(d));
@@ -278,12 +283,12 @@ function renderPF(){
   if(pfView==='cat'){
     const groups=new Map();
     reg.forEach(([id,d])=>{const k=clientKey(id,d.customer);const g=groups.get(k)||[];g.push([id,d]);groups.set(k,g)});
-    const rows=[...groups.values()].map(g=>({rep:g.find(([,d])=>d.customer.fullName)||g[0],n:g.length}))
-      .filter(x=>match(x.rep[0],x.rep[1])).sort((a,b)=>String(a.rep[1].customer.fullName||'').toLowerCase().localeCompare(String(b.rep[1].customer.fullName||'').toLowerCase()))
-      .map(({rep:[id,d],n})=>{const c=d.customer;return `<tr><td><b>${esc(c.fullName||'-')}</b><br><span class="mu">${esc(c.clientCode||'')}</span></td>
-      <td>${esc(c.cpf||'-')}</td><td>${esc(c.phone||'-')}<br><span class="mu">${esc(c.email||'')}</span></td><td>${esc(c.city||'-')}</td><td>${n}</td>
+    const rows=[...groups.values()].map(g=>({rep:g.find(([,d])=>d.customer.fullName)||g[0],devices:g}))
+      .filter(x=>x.devices.some(([id,d])=>match(id,d))).sort((a,b)=>String(a.rep[1].customer.fullName||'').toLowerCase().localeCompare(String(b.rep[1].customer.fullName||'').toLowerCase()))
+      .map(({rep:[id,d],devices:g})=>{const c=d.customer;const city=g.map(([,device])=>deviceLocation(device)).find(location=>location!=='Cidade da conexão não informada')||'-';return `<tr><td><b>${esc(c.fullName||'-')}</b><br><span class="mu">${esc(c.clientCode||'')}</span></td>
+      <td>${esc(c.cpf||'-')}</td><td>${esc(c.phone||'-')}<br><span class="mu">${esc(c.email||'')}</span></td><td>${esc(city)}</td><td>${g.length}</td>
       <td class="row"><button data-a="edit" data-id="${esc(id)}">Editar</button></td></tr>`}).join('');
-    body=`<div class="card tbl"><table><tr><th>Titular</th><th>CPF</th><th>Contato</th><th>Cidade</th><th>Aparelhos</th><th>Ações</th></tr>${rows||'<tr><td colspan=6 class="mu">Nenhuma PF cadastrada.</td></tr>'}</table></div>`;
+    body=`<div class="card tbl"><table><tr><th>Titular</th><th>CPF</th><th>Contato</th><th>Cidade da conexão</th><th>Aparelhos</th><th>Ações</th></tr>${rows||'<tr><td colspan=6 class="mu">Nenhuma PF cadastrada.</td></tr>'}</table></div>`;
   }else{
     const rows=devs.map(([id,d])=>{const c=d.customer||{},r=isReg(c),on=isOnline(d),act=c.active!==false;
       return `<tr><td>${r?`<b>${esc(c.fullName||'-')}</b><br><span class="mu">${esc(c.clientCode||'')}${c.cpf?' • '+esc(c.cpf):''}</span>`:'<span class="mu">Sem cadastro</span>'}</td>
