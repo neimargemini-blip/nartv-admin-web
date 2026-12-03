@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebasedatabase.app https://*.firebaseio.com; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>NARTV Admin Web</title>
+<style>
+:root{--bg:#0b0a1a;--card:#17142e;--bd:#2c2850;--ac:#ffe600;--tx:#f2f2fa;--mu:#9a98b8;--ok:#22c55e;--er:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px system-ui,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--bd);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+h1{font-size:18px;margin:0;color:var(--ac)}
+nav{display:flex;gap:6px;flex-wrap:wrap;flex:1}
+button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--ac)}
+button.on,button.pri{background:var(--ac);color:#000;border-color:var(--ac);font-weight:700}
+button.dan{border-color:var(--er);color:var(--er)}
+input,select,textarea{background:#0f0d24;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px;font:inherit;width:100%}
+main{padding:16px;max-width:1200px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:middle}
+th{color:var(--mu);font-size:12px;text-transform:uppercase}
+.tbl{overflow-x:auto}
+.tag{padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;border:1px solid var(--bd)}
+.ok{color:var(--ok);border-color:var(--ok)}.er{color:var(--er);border-color:var(--er)}.mu{color:var(--mu)}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#login{max-width:380px;margin:10vh auto}
+label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
+#msg{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--ac);padding:10px 16px;border-radius:10px;display:none;z-index:9}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="login" class="card">
+  <h1>NARTV Admin Web</h1>
+  <p class="mu">Acesso restrito ao administrador.</p>
+  <label>API Key do Firebase (Web)</label><input id="apiKey" autocomplete="off">
+  <label>E-mail</label><input id="email" type="email" autocomplete="username">
+  <label>Senha</label><input id="pass" type="password" autocomplete="current-password">
+  <div class="row" style="margin-top:12px"><button class="pri" id="btnLogin">Entrar</button></div>
+  <p id="loginErr" class="er"></p>
+</div>
+
+<div id="app" class="hide">
+<header>
+  <h1>NARTV Admin Web</h1>
+  <nav id="tabs">
+    <button data-t="devices" class="on">Dispositivos</button>
+    <button data-t="lists">Listas</button>
+    <button data-t="msg">Mensagem</button>
+    <button data-t="update">Atualização</button>
+    <button data-t="cfg">Config</button>
+  </nav>
+  <span class="mu" id="who"></span>
+  <button id="btnOut">Sair</button>
+</header>
+<main>
+  <section id="t-devices"></section>
+  <section id="t-lists" class="hide"></section>
+  <section id="t-msg" class="hide"></section>
+  <section id="t-update" class="hide"></section>
+  <section id="t-cfg" class="hide"></section>
+</main>
+</div>
+<div id="msg"></div>
+
+<script>
+'use strict';
+const DB = 'https://nartv22-f7e2d-default-rtdb.asia-southeast1.firebasedatabase.app';
+const LS = window.localStorage;
+let S = JSON.parse(LS.getItem('nartv_web_session') || 'null');
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>m.style.display='none',3500)}
+
+/* Auth */
+function jwt(t){try{return JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')))}catch(e){return {}}}
+function saveSession(d){
+  S = {idToken:d.idToken||d.id_token, refreshToken:d.refreshToken||d.refresh_token, exp:Date.now()+(parseInt(d.expiresIn||d.expires_in||'3600',10)-60)*1000, email:d.email||(S&&S.email)||''};
+  LS.setItem('nartv_web_session', JSON.stringify(S));
+}
+async function login(){
+  $('loginErr').textContent='';
+  const key=$('apiKey').value.trim(); if(key) LS.setItem('nartv_web_apikey',key);
+  try{
+    const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(LS.getItem('nartv_web_apikey')||''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value,returnSecureToken:true})});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error&&d.error.message||'Falha no login');
+    if(jwt(d.idToken).admin!==true) throw new Error('Esta conta não tem permissão de administrador.');
+    saveSession(d); $('pass').value=''; start();
+  }catch(e){$('loginErr').textContent=e.message}
+}
+async function token(){
+  if(S && Date.now()<S.exp) return S.idToken;
+  if(!S) throw new Error('Sessão expirada');
+  const r=await fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(LS.getItem('nartv_web_apikey')||''),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(S.refreshToken)});
+  const d=await r.json(); if(!r.ok){logout();throw new Error('Sessão expirada')}
+  saveSession(d); return S.idToken;
+}
+function logout(){S=null;LS.removeItem('nartv_web_session');$('app').classList.add('hide');$('login').classList.remove('hide')}
+
+/* Database */
+async function db(method,path,body){
+  const t=await token();
+  const r=await fetch(`${DB}/${path}.json?auth=${t}`,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+  if(!r.ok) throw new Error(`Firebase ${r.status}: ${(await r.text()).slice(0,120)}`);
+  return r.json();
+}
+const act = async (fn,okMsg)=>{try{await fn();toast(okMsg||'Salvo!')}catch(e){toast('Erro: '+e.message)}};
+
+/* AES (mesmo formato do SecurityCrypto do app: AES-256-CBC, chave SHA-256, IV = MD5 do salt) */
+function md5(s){
+  const b=new TextEncoder().encode(s),n=b.length,w=[];
+  const K=[],R=[[7,12,17,22],[5,9,14,20],[4,11,16,23],[6,10,15,21]];
+  for(let i=0;i<64;i++)K[i]=Math.floor(Math.abs(Math.sin(i+1))*4294967296)>>>0;
+  const len=((n+8>>6)+1)*16;for(let i=0;i<len;i++)w[i]=0;
+  for(let i=0;i<n;i++)w[i>>2]|=b[i]<<((i%4)*8);
+  w[n>>2]|=0x80<<((n%4)*8);w[len-2]=(n*8)>>>0;w[len-1]=Math.floor(n*8/4294967296);
+  let a0=0x67452301,b0=0xefcdab89,c0=0x98badcfe,d0=0x10325476;
+  for(let o=0;o<len;o+=16){
+    let A=a0,B=b0,C=c0,D=d0;
+    for(let i=0;i<64;i++){
+      let F,g;
+      if(i<16){F=(B&C)|(~B&D);g=i}else if(i<32){F=(D&B)|(~D&C);g=(5*i+1)%16}
+      else if(i<48){F=B^C^D;g=(3*i+5)%16}else{F=C^(B|~D);g=(7*i)%16}
+      F=(F+A+K[i]+w[o+g])>>>0;A=D;D=C;C=B;
+      const r=R[i>>4][i%4];B=(B+((F<<r)|(F>>>(32-r))))>>>0;
+    }
+    a0=(a0+A)>>>0;b0=(b0+B)>>>0;c0=(c0+C)>>>0;d0=(d0+D)>>>0;
+  }
+  const out=new Uint8Array(16);[a0,b0,c0,d0].forEach((v,i)=>{for(let j=0;j<4;j++)out[i*4+j]=(v>>>(j*8))&255});return out;
+}
+async function aesKey(usage){
+  const salt=LS.getItem('nartv_web_salt')||''; if(!salt) throw new Error('Configure a chave de criptografia na aba Config.');
+  const k=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt));
+  return {key:await crypto.subtle.importKey('raw',k,{name:'AES-CBC'},false,[usage]),iv:md5(salt)};
+}
+async function encUrl(plain){
+  if(!plain||plain.startsWith('ENC:'))return plain;
+  const {key,iv}=await aesKey('encrypt');
+  const c=await crypto.subtle.encrypt({name:'AES-CBC',iv},key,new TextEncoder().encode(plain));
+  return 'ENC:'+btoa(String.fromCharCode(...new Uint8Array(c)));
+}
+async function decUrl(c){
+  if(!c||!c.startsWith('ENC:'))return c||'';
+  try{const {key,iv}=await aesKey('decrypt');
+    const raw=Uint8Array.from(atob(c.slice(4)),x=>x.charCodeAt(0));
+    return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-CBC',iv},key,raw));
+  }catch(e){return '(não foi possível descriptografar)'}
+}
+
+/* Dispositivos */
+let devices={};
+const fmtDate=ms=>ms?new Date(ms).toLocaleDateString('pt-BR'):'-';
+async function loadDevices(){
+  const el=$('t-devices'); el.innerHTML='<p class="mu">Carregando...</p>';
+  try{devices=await db('GET','devices')||{}}catch(e){el.innerHTML='<p class="er">'+esc(e.message)+'</p>';return}
+  renderDevices();
+}
+function renderDevices(){
+  const q=($('dq')&&$('dq').value||'').toLowerCase();
+  const now=Date.now();
+  const rows=Object.entries(devices).filter(([id,d])=>{
+    const c=d.customer||{};return !q||[id,d.name,c.fullName,c.clientCode,c.phone].join(' ').toLowerCase().includes(q)
+  }).sort((a,b)=>(b[1].lastSeen||0)-(a[1].lastSeen||0)).map(([id,d])=>{
+    const c=d.customer||{};const on=d.lastSeen&&now-d.lastSeen<5*60*1000;const exp=d.licenseExpiresAt||0;
+    return `<tr><td><b>${esc(d.name||'Dispositivo')}</b><br><span class="mu">${esc(id.slice(0,18))} • ${esc(d.platform||'')} ${esc(d.appVersion||'')}</span></td>
+    <td>${esc(c.fullName||'-')}<br><span class="mu">${esc(c.clientCode||'')}</span></td>
+    <td><span class="tag ${on?'ok':'mu'}">${on?'ONLINE':'offline'}</span></td>
+    <td><span class="tag ${d.authorized?'ok':'er'}">${d.authorized?'Liberado':'Bloqueado'}</span><br><span class="mu">até ${fmtDate(exp)}</span></td>
+    <td><span class="tag ${d.adultUnlocked?'ok':'mu'}">${d.adultUnlocked?'+18 sim':'+18 não'}</span></td>
+    <td class="row"><button data-a="auth" data-id="${esc(id)}">${d.authorized?'Bloquear':'Liberar'}</button>
+    <button data-a="add30" data-id="${esc(id)}">+30d</button>
+    <button data-a="adult" data-id="${esc(id)}">+18</button></td></tr>`}).join('');
+  $('t-devices').innerHTML=`<div class="card row"><input id="dq" placeholder="Buscar por nome, cliente, código..." value="${esc(q)}" style="max-width:340px"><button id="dr">Atualizar</button><span class="mu">${Object.keys(devices).length} dispositivos</span></div>
+  <div class="card tbl"><table><tr><th>Aparelho</th><th>Cliente</th><th>Status</th><th>Licença</th><th>Adulto</th><th>Ações</th></tr>${rows||'<tr><td colspan=6 class="mu">Nenhum dispositivo.</td></tr>'}</table></div>`;
+  const dq=$('dq');dq.oninput=()=>{renderDevices();const n=$('dq');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
+  $('dr').onclick=loadDevices;
+  $('t-devices').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>deviceAction(b.dataset.a,b.dataset.id));
+}
+async function deviceAction(a,id){
+  const d=devices[id]||{};let patch;
+  if(a==='auth')patch={authorized:!d.authorized};
+  else if(a==='adult')patch={adultUnlocked:!d.adultUnlocked,adultRequested:false};
+  else if(a==='add30'){const base=Math.max(Date.now(),d.licenseExpiresAt||0);patch={authorized:true,licenseExpiresAt:base+30*864e5}}
+  await act(async()=>{await db('PATCH','devices/'+encodeURIComponent(id),patch);Object.assign(d,patch);renderDevices()});
+}
+
+/* Listas */
+let lists={};
+async function loadLists(){
+  const el=$('t-lists');el.innerHTML='<p class="mu">Carregando...</p>';
+  try{lists=await db('GET','masterPlaylists')||{}}catch(e){el.innerHTML='<p class="er">'+esc(e.message)+'</p>';return}
+  renderLists();
+}
+function renderLists(){
+  const rows=Object.entries(lists).filter(([k,v])=>v&&typeof v==='object')
+   .sort((a,b)=>(a[1].orderIndex||0)-(b[1].orderIndex||0)).map(([k,p])=>`<tr>
+   <td><b>${esc(p.title||k)}</b><br><span class="mu">${esc(k)}</span></td><td>${esc(p.category||'-')}</td>
+   <td><span class="tag ${p.active!==false?'ok':'er'}">${p.active!==false?'Ativa':'Inativa'}</span></td>
+   <td><span class="tag ${p.isAdult?'er':'mu'}">${p.isAdult?'+18':'normal'}</span></td><td>${p.orderIndex||0}</td>
+   <td class="row"><button data-a="act" data-k="${esc(k)}">${p.active!==false?'Desativar':'Ativar'}</button>
+   <button data-a="adult" data-k="${esc(k)}">+18</button><button data-a="url" data-k="${esc(k)}">Ver URL</button>
+   <button class="dan" data-a="del" data-k="${esc(k)}">Excluir</button></td></tr>`).join('');
+  $('t-lists').innerHTML=`<div class="card"><h3 style="margin-top:0">Nova lista</h3><div class="grid">
+   <div><label>Título</label><input id="nt"></div><div><label>URL M3U</label><input id="nu"></div>
+   <div><label>Categoria (tv, filmes, series, animes, adult)</label><input id="nc" value="tv"></div>
+   <div><label>Ordem</label><input id="no" type="number" value="0"></div>
+   <div><label>&nbsp;</label><label><input id="na" type="checkbox" style="width:auto"> Conteúdo adulto (+18)</label></div></div>
+   <div class="row" style="margin-top:10px"><button class="pri" id="nadd">Adicionar</button><button id="lr">Atualizar</button></div></div>
+   <div class="card tbl"><table><tr><th>Lista</th><th>Categoria</th><th>Status</th><th>Tipo</th><th>Ordem</th><th>Ações</th></tr>${rows||'<tr><td colspan=6 class="mu">Nenhuma lista.</td></tr>'}</table></div>`;
+  $('lr').onclick=loadLists;$('nadd').onclick=addList;
+  $('t-lists').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>listAction(b.dataset.a,b.dataset.k));
+}
+async function addList(){
+  const title=$('nt').value.trim(),url=$('nu').value.trim();
+  if(!title||!url)return toast('Informe título e URL.');
+  const adult=$('na').checked;let cat=$('nc').value.trim().toLowerCase()||'tv';if(adult)cat='adult';
+  await act(async()=>{
+    const key='web_'+Date.now().toString(36);
+    const obj={title,encryptedUrl:await encUrl(url),isAdult:adult,category:cat,active:true,targetDeviceIds:[],orderIndex:parseInt($('no').value||'0',10)};
+    await db('PUT','masterPlaylists/'+key,obj);lists[key]=obj;renderLists();
+  },'Lista adicionada!');
+}
+async function listAction(a,k){
+  const p=lists[k];if(!p)return;
+  if(a==='url'){try{return alert(await decUrl(p.encryptedUrl||p.url))}catch(e){return toast(e.message)}}
+  if(a==='del'){if(!confirm('Excluir a lista "'+(p.title||k)+'"?'))return;
+    return act(async()=>{await db('DELETE','masterPlaylists/'+k);delete lists[k];renderLists()},'Excluída.')}
+  const patch=a==='act'?{active:!(p.active!==false)}:{isAdult:!p.isAdult,...(!p.isAdult?{category:'adult'}:{})};
+  await act(async()=>{await db('PATCH','masterPlaylists/'+k,patch);Object.assign(p,patch);renderLists()});
+}
+
+/* Mensagem */
+function renderMsg(){
+  $('t-msg').innerHTML=`<div class="card"><h3 style="margin-top:0">Mensagem para todos os clientes</h3>
+  <textarea id="mt" rows="4" placeholder="Texto da mensagem"></textarea>
+  <div class="row" style="margin-top:10px"><button class="pri" id="ms">Enviar</button><button class="dan" id="mc">Silenciar mensagem</button></div></div>`;
+  $('ms').onclick=()=>{const t=$('mt').value.trim();if(!t)return toast('Digite a mensagem.');act(()=>db('PUT','broadcastMessage',{text:t,timestamp:Date.now()}),'Mensagem enviada!')};
+  $('mc').onclick=()=>act(()=>db('PUT','broadcastMessage',{text:'',timestamp:0}),'Mensagem silenciada.');
+}
+
+/* Atualização */
+async function loadUpdate(){
+  const el=$('t-update');el.innerHTML='<p class="mu">Carregando...</p>';let u;
+  try{u=await db('GET','appUpdate')||{}}catch(e){el.innerHTML='<p class="er">'+esc(e.message)+'</p>';return}
+  el.innerHTML=`<div class="card"><h3 style="margin-top:0">Atualização atual</h3>
+  <p>Versão: <b>${esc(u.versionName||'-')}</b> (código ${esc(u.versionCode||'-')}) — <span class="tag ${u.silenced?'er':'ok'}">${u.silenced?'Silenciada':'Ativa'}</span> ${u.forceUpdate?'<span class="tag er">Forçada</span>':''}</p>
+  <p class="mu">${esc(u.releaseNotes||'')}</p>
+  <div class="row"><button id="us">${u.silenced?'Reativar':'Silenciar'}</button><button id="uf">${u.forceUpdate?'Remover obrigatoriedade':'Tornar obrigatória'}</button><button id="ur">Atualizar</button></div>
+  <p class="mu">A publicação de novos APKs continua pelo PUBLICADOR_GITHUB.bat.</p></div>`;
+  $('us').onclick=()=>act(async()=>{await db('PATCH','appUpdate',{silenced:!u.silenced});loadUpdate()});
+  $('uf').onclick=()=>act(async()=>{await db('PATCH','appUpdate',{forceUpdate:!u.forceUpdate});loadUpdate()});
+  $('ur').onclick=loadUpdate;
+}
+
+/* Config */
+function renderCfg(){
+  $('t-cfg').innerHTML=`<div class="card"><h3 style="margin-top:0">Chave de criptografia das listas</h3>
+  <p class="mu">Necessária para adicionar listas e ver URLs. Fica salva apenas neste navegador.</p>
+  <input id="salt" type="password" value="${esc(LS.getItem('nartv_web_salt')||'')}">
+  <div class="row" style="margin-top:10px"><button class="pri" id="ss">Salvar</button></div></div>`;
+  $('ss').onclick=()=>{LS.setItem('nartv_web_salt',$('salt').value.trim());toast('Chave salva neste navegador.')};
+}
+
+/* Navegação */
+const loaders={devices:loadDevices,lists:loadLists,msg:renderMsg,update:loadUpdate,cfg:renderCfg};
+function show(t){
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  ['devices','lists','msg','update','cfg'].forEach(x=>$('t-'+x).classList.toggle('hide',x!==t));
+  loaders[t]();
+}
+function start(){
+  $('login').classList.add('hide');$('app').classList.remove('hide');
+  $('who').textContent=S&&S.email||'';show('devices');
+}
+$('btnLogin').onclick=login;$('pass').onkeydown=e=>{if(e.key==='Enter')login()};
+$('btnOut').onclick=logout;
+$('tabs').onclick=e=>{const t=e.target.dataset&&e.target.dataset.t;if(t)show(t)};
+$('apiKey').value=LS.getItem('nartv_web_apikey')||'';
+if(S&&jwt(S.idToken).admin===true)start();
+</script>
+</body>
+</html>
