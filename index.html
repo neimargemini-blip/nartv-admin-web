@@ -45,9 +45,10 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
 <div id="login" class="card">
   <h1>NARTV Admin Web</h1>
   <p class="mu">Acesso restrito ao administrador.</p>
-  <label>API Key do Firebase (Web)</label><input id="apiKey" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="AIza...">
   <label>E-mail</label><input id="email" type="email" autocomplete="username">
   <label>Senha</label><input id="pass" type="password" autocomplete="current-password">
+  <label class="chk"><input id="rememberAccess" type="checkbox">Manter acesso salvo neste navegador</label>
+  <p class="mu">A senha não será armazenada; apenas a sessão de autenticação.</p>
   <div class="row" style="margin-top:12px"><button class="pri" id="btnLogin">Entrar</button></div>
   <p id="loginErr" class="er"></p>
 </div>
@@ -81,7 +82,9 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
 'use strict';
 const DB = 'https://nartv22-f7e2d-default-rtdb.asia-southeast1.firebasedatabase.app';
 const LS = window.localStorage;
-let S = JSON.parse(LS.getItem('nartv_web_session') || 'null');
+const SS = window.sessionStorage;
+const DEFAULT_FIREBASE_API_KEY = 'AIzaSyB9kVfV5ObA5M5NiCHzIDSX_t_SYVsmwrk';
+let S = JSON.parse(LS.getItem('nartv_web_session') || SS.getItem('nartv_web_session') || 'null');
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -91,15 +94,17 @@ function toast(t){const m=$('msg');m.textContent=t;m.style.display='block';clear
 function jwt(t){try{return JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')))}catch(e){return {}}}
 function saveSession(d){
   S = {idToken:d.idToken||d.id_token, refreshToken:d.refreshToken||d.refresh_token, exp:Date.now()+(parseInt(d.expiresIn||d.expires_in||'3600',10)-60)*1000, email:d.email||(S&&S.email)||''};
-  LS.setItem('nartv_web_session', JSON.stringify(S));
+  const storage=$('rememberAccess').checked?LS:SS, otherStorage=storage===LS?SS:LS;
+  storage.setItem('nartv_web_session', JSON.stringify(S));
+  otherStorage.removeItem('nartv_web_session');
+  LS.setItem('nartv_web_remember_access', String($('rememberAccess').checked));
 }
 async function login(){
   $('loginErr').textContent='';
-  const key=$('apiKey').value.replace(/\s+/g,''); $('apiKey').value=key; if(key) LS.setItem('nartv_web_apikey',key);
-  if(!LS.getItem('nartv_web_apikey')){$('loginErr').textContent='Informe a API Key.';return}
+  const apiKey=LS.getItem('nartv_web_apikey')||DEFAULT_FIREBASE_API_KEY;
   $('loginErr').textContent='Entrando...';
   try{
-    const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(LS.getItem('nartv_web_apikey')||''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value,returnSecureToken:true})});
+    const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(apiKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value,returnSecureToken:true})});
     const d=await r.json();
     if(!r.ok){
       const m=(d.error&&d.error.message)||'Falha no login';
@@ -114,11 +119,11 @@ async function login(){
 async function token(){
   if(S && Date.now()<S.exp) return S.idToken;
   if(!S) throw new Error('Sessão expirada');
-  const r=await fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(LS.getItem('nartv_web_apikey')||''),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(S.refreshToken)});
+  const r=await fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(LS.getItem('nartv_web_apikey')||DEFAULT_FIREBASE_API_KEY),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(S.refreshToken)});
   const d=await r.json(); if(!r.ok){logout();throw new Error('Sessão expirada')}
   saveSession(d); return S.idToken;
 }
-function logout(){S=null;LS.removeItem('nartv_web_session');$('app').classList.add('hide');$('login').classList.remove('hide')}
+function logout(){S=null;LS.removeItem('nartv_web_session');SS.removeItem('nartv_web_session');$('app').classList.add('hide');$('login').classList.remove('hide')}
 
 /* Database */
 async function db(method,path,body){
@@ -187,19 +192,24 @@ function renderDevices(){
   const now=Date.now();
   const rows=Object.entries(devices).filter(([id,d])=>{
     if(!d||typeof d!=='object'||d.deleted)return false;
-    const c=d.customer||{};return !q||[id,d.name,c.fullName,c.clientCode,c.phone].join(' ').toLowerCase().includes(q)
+    const c=d.customer||{};return !q||[id,d.name,d.platform,d.appVersion,c.fullName,c.clientCode,c.phone].join(' ').toLowerCase().includes(q)
   }).sort((a,b)=>(b[1].lastSeen||0)-(a[1].lastSeen||0)).map(([id,d])=>{
-    const c=d.customer||{};const on=d.lastSeen&&now-d.lastSeen<5*60*1000;const exp=d.licenseExpiresAt||0;
+    const c=d.customer||{};const on=d.lastSeen&&now-d.lastSeen<5*60*1000;const exp=Number(d.licenseExpiresAt)||0;
+    const daysLeft=exp>now?Math.floor((exp-now)/864e5)+1:0;
+    const rawPlatform=String(d.platform||'').trim();
+    const isWeb=rawPlatform.toUpperCase().includes('WEB');
+    const licenseText=exp===0&&d.authorized?'Sem vencimento':daysLeft>0?`${daysLeft} dias restantes`:exp>0?'Contrato vencido':'Sem contrato';
     return `<tr><td><b>${esc(d.name||'Dispositivo')}</b><br><span class="mu">${esc(id.slice(0,18))} • ${esc(d.platform||'')} ${esc(d.appVersion||'')}</span></td>
     <td>${esc(c.fullName||'-')}<br><span class="mu">${esc(c.clientCode||'')}</span></td>
+    <td><span class="tag ${isWeb?'ok':'mu'}">${isWeb?'WEB':esc(rawPlatform||'APP')}</span></td>
     <td><span class="tag ${on?'ok':'mu'}">${on?'ONLINE':'offline'}</span></td>
-    <td><span class="tag ${d.authorized?'ok':'er'}">${d.authorized?'Liberado':'Bloqueado'}</span><br><span class="mu">até ${fmtDate(exp)}</span></td>
+    <td><span class="tag ${d.authorized?'ok':'er'}">${d.authorized?'Liberado':'Bloqueado'}</span><br><span class="mu">${esc(licenseText)} • até ${fmtDate(exp)}</span></td>
     <td><span class="tag ${d.adultUnlocked?'ok':'mu'}">${d.adultUnlocked?'+18 sim':'+18 não'}</span></td>
     <td class="row"><button data-a="auth" data-id="${esc(id)}">${d.authorized?'Bloquear':'Liberar'}</button>
     <button data-a="add30" data-id="${esc(id)}">+30d</button>
     <button data-a="adult" data-id="${esc(id)}">+18</button></td></tr>`}).join('');
   $('t-devices').innerHTML=`<div class="card row"><input id="dq" placeholder="Buscar por nome, cliente, código..." value="${esc(q)}" style="max-width:340px"><button id="dr">Atualizar</button><span class="mu">${Object.keys(devices).length} dispositivos</span></div>
-  <div class="card tbl"><table><tr><th>Aparelho</th><th>Cliente</th><th>Status</th><th>Licença</th><th>Adulto</th><th>Ações</th></tr>${rows||'<tr><td colspan=6 class="mu">Nenhum dispositivo.</td></tr>'}</table></div>`;
+  <div class="card tbl"><table><tr><th>Aparelho</th><th>Cliente</th><th>Modo</th><th>Status</th><th>Licença</th><th>Adulto</th><th>Ações</th></tr>${rows||'<tr><td colspan=7 class="mu">Nenhum dispositivo.</td></tr>'}</table></div>`;
   const dq=$('dq');dq.oninput=()=>{renderDevices();const n=$('dq');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
   $('dr').onclick=loadDevices;
   $('t-devices').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>deviceAction(b.dataset.a,b.dataset.id));
@@ -572,8 +582,33 @@ function renderCfg(){
   $('t-cfg').innerHTML=`<div class="card"><h3 style="margin-top:0">Chave de criptografia das listas</h3>
   <p class="mu">Necessária para adicionar listas e ver URLs. Fica salva apenas neste navegador.</p>
   <input id="salt" type="password" value="${esc(LS.getItem('nartv_web_salt')||DEFAULT_SALT)}">
-  <div class="row" style="margin-top:10px"><button class="pri" id="ss">Salvar</button></div></div>`;
+  <div class="row" style="margin-top:10px"><button class="pri" id="ss">Salvar</button></div></div>
+  <div class="card"><h3 style="margin-top:0">Senha do administrador</h3>
+  <p class="mu">A senha atual não pode ser consultada. Enviaremos ao e-mail ${esc(S&&S.email||'da conta conectada')} um link seguro para redefini-la.</p>
+  <button class="pri" id="sendPasswordReset">Enviar link de redefinição</button>
+  <p id="passwordResetStatus" class="mu" role="status"></p></div>`;
   $('ss').onclick=()=>{LS.setItem('nartv_web_salt',$('salt').value.trim());toast('Chave salva neste navegador.')};
+  $('sendPasswordReset').onclick=async()=>{
+    const button=$('sendPasswordReset'),status=$('passwordResetStatus');
+    button.disabled=true;status.textContent='Enviando solicitação...';
+    try{
+      const email=S&&S.email;
+      if(!email)throw new Error('Não foi possível identificar o e-mail da conta conectada.');
+      const apiKey=LS.getItem('nartv_web_apikey')||DEFAULT_FIREBASE_API_KEY;
+      const response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key='+encodeURIComponent(apiKey),{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({requestType:'PASSWORD_RESET',email})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error&&result.error.message||'Falha ao solicitar redefinição.');
+      status.textContent='Link de redefinição enviado ao e-mail da conta.';
+      toast('Confira o e-mail do administrador.');
+    }catch(error){
+      status.textContent='Não foi possível enviar o link: '+error.message;
+    }finally{
+      button.disabled=false;
+    }
+  };
 }
 
 /* Navegação */
@@ -588,9 +623,10 @@ function start(){
   $('who').textContent=S&&S.email||'';show('devices');
 }
 $('btnLogin').onclick=login;$('pass').onkeydown=e=>{if(e.key==='Enter')login()};
+$('rememberAccess').checked=LS.getItem('nartv_web_remember_access')==='true'||
+  (LS.getItem('nartv_web_remember_access')===null&&!!LS.getItem('nartv_web_session'));
 $('btnOut').onclick=logout;
 $('tabs').onclick=e=>{const t=e.target.dataset&&e.target.dataset.t;if(t)show(t)};
-$('apiKey').value=LS.getItem('nartv_web_apikey')||'AIzaSyB9kVfV5ObA5M5NiCHzIDSX_t_SYVsmwrk';
 if(S&&jwt(S.idToken).admin===true)start();
 </script>
 </body>
