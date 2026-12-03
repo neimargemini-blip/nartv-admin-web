@@ -65,6 +65,13 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
   .tbl td.row,.tbl td[colspan],.tbl th[colspan]{grid-column:1/-1}
   .tbl td.row{display:flex;gap:4px}
   .tbl td.row::before{flex-basis:100%}
+  #t-devices .tbl tr:not(:first-child){grid-template-columns:repeat(4,minmax(0,1fr))}
+  #t-devices .tbl tr:not(:first-child)>td{grid-column:span 2}
+  #t-devices .tbl tr:not(:first-child)>td:nth-child(4),
+  #t-devices .tbl tr:not(:first-child)>td:nth-child(5){grid-column:span 1}
+  #t-devices .tbl tr:not(:first-child)>td.row,
+  #t-devices .tbl tr:not(:first-child)>td[colspan]{grid-column:1/-1}
+  #dq,#pfq{flex:1 1 140px;width:auto;min-width:0}
 }
 </style>
 </head>
