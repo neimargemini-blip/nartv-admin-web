@@ -39,6 +39,30 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
 .stat b{display:block;font-size:22px;color:var(--ac)}
 .chk{display:flex;align-items:center;gap:8px;border:1px solid var(--bd);border-radius:8px;padding:6px 8px;margin-top:6px}
 .chk input{width:auto}
+@media(max-width:600px){
+  header{gap:8px;padding:10px 12px}
+  header h1{flex:1}
+  #who{max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #tabs{order:3;flex:0 0 100%;flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+  #tabs button{flex:0 0 auto;white-space:nowrap}
+  button{min-height:44px}
+  input,select,textarea{font-size:16px;min-height:44px}
+  input[type=checkbox],input[type=radio]{min-height:0;width:auto}
+  main{padding:10px}
+  #login{margin:8vh 12px}
+  .grid{grid-template-columns:minmax(0,1fr)}
+  .card{padding:12px}
+  .md{max-height:calc(100dvh - 24px)}
+  #msg{width:max-content;max-width:calc(100% - 24px);overflow-wrap:anywhere}
+  .tbl table,.tbl tbody,.tbl tr,.tbl td{display:block;width:100%}
+  .tbl tr:first-child{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .tbl tr:not(:first-child){border:1px solid var(--bd);border-radius:10px;margin-bottom:10px;padding:4px 10px}
+  .tbl td{padding:8px 0;overflow-wrap:anywhere}
+  .tbl td:last-child{border-bottom:0}
+  .tbl td:not([colspan])::before{content:attr(data-label);display:block;color:var(--mu);font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:3px}
+  .tbl td.row{display:flex}
+  .tbl td.row::before{flex-basis:100%}
+}
 </style>
 </head>
 <body>
@@ -80,6 +104,19 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
 
 <script>
 'use strict';
+function labelTables(){
+  document.querySelectorAll('.tbl table').forEach(table=>{
+    const rows=table.querySelectorAll('tr');
+    if(!rows.length)return;
+    const headers=Array.from(rows[0].querySelectorAll('th'),th=>th.textContent.trim());
+    if(!headers.length)return;
+    Array.from(rows).slice(1).forEach(row=>row.querySelectorAll('td').forEach((cell,i)=>{
+      if(!cell.hasAttribute('colspan'))cell.dataset.label=headers[i]||'';
+    }));
+  });
+}
+new MutationObserver(labelTables).observe(document.querySelector('main'),{childList:true,subtree:true});
+labelTables();
 const DB = 'https://nartv22-f7e2d-default-rtdb.asia-southeast1.firebasedatabase.app';
 const LS = window.localStorage;
 const SS = window.sessionStorage;
