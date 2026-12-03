@@ -257,7 +257,8 @@ function renderPF(){
   const reg=all.filter(([,d])=>isReg(d.customer));
   const uniq=new Set(reg.map(([id,d])=>clientKey(id,d.customer)));
   const match=(id,d)=>{const c=d.customer||{};return !q||[d.name,id,c.fullName,c.cpf,c.clientCode,c.phone,c.email,c.city].join(' ').toLowerCase().includes(q)};
-  let devs=all.filter(([id,d])=>match(id,d)).sort((a,b)=>(isOnline(b[1])-isOnline(a[1]))||(((b[1].customer||{}).active!==false)-((a[1].customer||{}).active!==false))||((b[1].lastSeen||0)-(a[1].lastSeen||0)));
+  const nm=d=>String((d.customer||{}).fullName||'').toLowerCase();
+  let devs=all.filter(([id,d])=>match(id,d)).sort((a,b)=>(!nm(a[1])-!nm(b[1]))||nm(a[1]).localeCompare(nm(b[1]))||((b[1].lastSeen||0)-(a[1].lastSeen||0)));
   if(pfFilter==='ONLINE')devs=devs.filter(([,d])=>isOnline(d));
   else if(pfFilter==='ATIVOS')devs=devs.filter(([,d])=>isActive(d));
   else if(pfFilter==='PENDENTES')devs=devs.filter(([,d])=>!isActive(d));
@@ -275,15 +276,15 @@ function renderPF(){
     body=`<div class="card tbl"><table><tr><th>Titular</th><th>CPF</th><th>Contato</th><th>Cidade</th><th>Aparelhos</th><th>Ações</th></tr>${rows||'<tr><td colspan=6 class="mu">Nenhuma PF cadastrada.</td></tr>'}</table></div>`;
   }else{
     const rows=devs.map(([id,d])=>{const c=d.customer||{},r=isReg(c),on=isOnline(d),act=c.active!==false;
-      return `<tr><td><b>${esc(d.name||'Dispositivo')}</b><br><span class="mu">${esc(id.slice(0,18))} • ${esc(d.platform||'')} ${esc(d.appVersion||'')}</span></td>
-      <td>${r?`${esc(c.fullName||'-')}<br><span class="mu">${esc(c.clientCode||'')}${c.cpf?' • '+esc(c.cpf):''}</span>`:'<span class="mu">Sem cadastro</span>'}</td>
+      return `<tr><td>${r?`<b>${esc(c.fullName||'-')}</b><br><span class="mu">${esc(c.clientCode||'')}${c.cpf?' • '+esc(c.cpf):''}</span>`:'<span class="mu">Sem cadastro</span>'}</td>
+      <td><b>${esc(d.name||'Dispositivo')}</b><br><span class="mu">${esc(id.slice(0,18))} • ${esc(d.platform||'')} ${esc(d.appVersion||'')}</span></td>
       <td><span class="tag ${on?'ok':'mu'}">${on?'ONLINE':'offline'}</span> <span class="tag ${act?'ok':'er'}">${act?'Ativo':'Inativo'}</span></td>
       <td><span class="tag ${d.authorized?'ok':'er'}">${d.authorized?'Liberado':'Bloqueado'}</span><br><span class="mu">até ${fmtDate(d.licenseExpiresAt||0)}</span></td>
       <td class="row"><button class="pri" data-a="edit" data-id="${esc(id)}">${r?'Editar PF':'Cadastrar PF'}</button>
       ${r?`<button data-a="toggle" data-id="${esc(id)}">${act?'Inativar':'Ativar'}</button>`:''}
       <button data-a="adult" data-id="${esc(id)}">${d.adultUnlocked?'Bloquear +18':'Liberar +18'}</button>
       <button class="dan" data-a="del" data-id="${esc(id)}">Excluir</button></td></tr>`}).join('');
-    body=`<div class="card tbl"><table><tr><th>Aparelho</th><th>Cliente</th><th>Status</th><th>Licença</th><th>Ações</th></tr>${rows||'<tr><td colspan=5 class="mu">Nenhum aparelho.</td></tr>'}</table></div>`;
+    body=`<div class="card tbl"><table><tr><th>Cliente</th><th>Aparelho</th><th>Status</th><th>Licença</th><th>Ações</th></tr>${rows||'<tr><td colspan=5 class="mu">Nenhum aparelho.</td></tr>'}</table></div>`;
   }
   const fb=['TODOS','ONLINE','ATIVOS','PENDENTES'].map(f=>`<button data-f="${f}" class="${pfFilter===f?'on':''}">${f[0]+f.slice(1).toLowerCase()}</button>`).join('');
   $('t-pf').innerHTML=`<div class="card"><h3 style="margin-top:0">Cadastro &amp; Gestão de Clientes</h3>
@@ -476,7 +477,7 @@ function renderLists(){
    <td><b>${esc(p.title||k)}</b><br><span class="mu">${esc(k)}</span></td><td style="word-break:break-all;max-width:320px"><span class="mu" data-u="${esc(k)}">...</span></td><td>${esc(p.category||'-')}</td>
    <td><span class="tag ${p.active!==false?'ok':'er'}">${p.active!==false?'Ativa':'Inativa'}</span></td>
    <td><span class="tag ${p.isAdult?'er':'mu'}">${p.isAdult?'+18':'normal'}</span></td><td>${p.orderIndex||0}</td>
-   <td class="row"><button data-a="act" data-k="${esc(k)}">${p.active!==false?'Desativar':'Ativar'}</button>
+   <td class="row"><button class="pri" data-a="edit" data-k="${esc(k)}">Editar</button><button data-a="act" data-k="${esc(k)}">${p.active!==false?'Desativar':'Ativar'}</button>
    <button data-a="adult" data-k="${esc(k)}">+18</button><button data-a="url" data-k="${esc(k)}">Ver URL</button><button data-a="cat" data-k="${esc(k)}">Categoria</button>
    <button class="dan" data-a="del" data-k="${esc(k)}">Excluir</button></td></tr>`).join('');
   $('t-lists').innerHTML=`<div class="card"><h3 style="margin-top:0">Nova lista</h3><div class="grid">
@@ -502,8 +503,38 @@ async function addList(){
     await db('PUT','masterPlaylists/'+key,obj);lists[key]=obj;renderLists();
   },'Lista adicionada!');
 }
+async function editList(k){
+  const p=lists[k];if(!p)return;
+  if(!Object.keys(devices).length){try{devices=await db('GET','devices')||{}}catch(e){}}
+  const url=await decUrl(p.encryptedUrl||p.url);
+  const tg=arr(p.targetDeviceIds);
+  const catOpts=['tv','filmes','series','animes','adult'];if(p.category&&!catOpts.includes(p.category))catOpts.push(p.category);
+  const devOpts=liveDevs().map(([id,d])=>[id,((d.customer||{}).fullName?d.customer.fullName+' — ':'')+(d.name||id.slice(0,12))]).sort((a,b)=>a[1].localeCompare(b[1]));
+  const m=modal(`<h3 style="margin-top:0">Editar lista</h3>
+   <label>Nome da lista</label><input id="et" value="${esc(p.title||'')}">
+   <label>URL M3U</label><input id="eu" value="${esc(url)}">
+   <label>Categoria</label><select id="ec">${catOpts.map(c=>`<option value="${esc(c)}" ${c===(p.category||'tv')?'selected':''}>${esc(c)}</option>`).join('')}</select>
+   <label>Ordem</label><input id="eo" type="number" value="${p.orderIndex||0}">
+   <label>Destino</label><select id="ed"><option value="">Todos os aparelhos (global)</option>${tg.length>1?`<option value="__keep" selected>Mantido: ${tg.length} aparelhos</option>`:''}
+   ${devOpts.map(([id,n])=>`<option value="${esc(id)}" ${tg.length===1&&tg[0]===id?'selected':''}>${esc(n)}</option>`).join('')}</select>
+   <label><input id="ea" type="checkbox" style="width:auto" ${p.active!==false?'checked':''}> Ativa</label>
+   <div class="row" style="margin-top:12px"><button class="pri" id="esv">Salvar</button><button id="ecn">Cancelar</button></div>`);
+  $('ecn').onclick=closeModal;
+  $('esv').onclick=async()=>{
+    const title=$('et').value.trim(),nu=$('eu').value.trim();
+    if(!title||!nu)return toast('Informe nome e URL.');
+    const cat=$('ec').value,dv=$('ed').value;
+    await act(async()=>{
+      const enc=await encUrl(nu);
+      const patch={title,url:enc,encryptedUrl:enc,category:cat,isAdult:cat==='adult',orderIndex:parseInt($('eo').value||'0',10),active:$('ea').checked};
+      if(dv!=='__keep')patch.targetDeviceIds=dv?[dv]:[];
+      await db('PATCH','masterPlaylists/'+k,patch);Object.assign(p,patch);closeModal();renderLists();
+    },'Lista atualizada!');
+  };
+}
 async function listAction(a,k){
   const p=lists[k];if(!p)return;
+  if(a==='edit')return editList(k);
   if(a==='url'){try{return alert(await decUrl(p.encryptedUrl||p.url))}catch(e){return toast(e.message)}}
   if(a==='cat'){const v=(prompt('Categoria da lista (tv, filmes, series, animes, adult ou outra):',p.category||'tv')||'').trim().toLowerCase();
     if(!v)return;return act(async()=>{await db('PATCH','masterPlaylists/'+k,{category:v});p.category=v;renderLists()},'Categoria alterada.')}
