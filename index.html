@@ -438,8 +438,37 @@ function pfMerge(){
 let lists={};
 async function loadLists(){
   const el=$('t-lists');el.innerHTML='<p class="mu">Carregando...</p>';
-  try{lists=await db('GET','masterPlaylists')||{}}catch(e){el.innerHTML='<p class="er">'+esc(e.message)+'</p>';return}
+  try{lists=await db('GET','masterPlaylists')||{};
+    const c=await db('GET','categoriesOrder');
+    cats=(Array.isArray(c)?c:Object.values(c||{})).map(x=>String(x||'').trim()).filter(Boolean);
+    if(!cats.length)cats=[...DEFAULT_CATS];
+  }catch(e){el.innerHTML='<p class="er">'+esc(e.message)+'</p>';return}
   renderLists();
+}
+const DEFAULT_CATS=['Abertos','Esportes','Notícias','Filmes & Séries','Infantis','Documentários','Variedades','Música'];
+let cats=[];
+function catsHtml(){
+  return `<div class="card"><h3 style="margin-top:0">Sequência de exibição das categorias</h3>
+  <p class="mu">Adicione, remova ou reorganize e clique em Salvar para aplicar nos aparelhos.</p>
+  <div class="row" style="margin-bottom:10px"><input id="ncat" placeholder="Nome da categoria (ex: Novelas)" style="max-width:320px"><button id="cadd">Adicionar</button></div>
+  ${cats.map((c,i)=>`<div class="row" style="padding:6px 0;border-top:1px solid #243049"><b style="min-width:34px">${i+1}º</b><span style="flex:1">${esc(c)}</span>
+  <button data-c="up" data-i="${i}" ${i?'':'disabled'}>▲</button><button data-c="dn" data-i="${i}" ${i<cats.length-1?'':'disabled'}>▼</button>
+  <button data-c="ren" data-i="${i}">Renomear</button><button class="dan" data-c="rm" data-i="${i}">Remover</button></div>`).join('')}
+  <div class="row" style="margin-top:12px"><button class="pri" id="csave">Salvar ordem</button><button id="creset">Restaurar padrão</button></div></div>`;
+}
+function bindCats(){
+  const redo=()=>{$('t-cats').innerHTML=catsHtml();bindCats()};
+  $('cadd').onclick=()=>{const v=$('ncat').value.trim();if(!v)return;
+    if(cats.some(c=>c.toLowerCase()===v.toLowerCase()))return toast('Categoria já existe.');cats.push(v);redo()};
+  $('creset').onclick=()=>{cats=[...DEFAULT_CATS];redo()};
+  $('csave').onclick=()=>act(()=>db('PUT','categoriesOrder',cats),'Ordem das categorias salva!');
+  $('t-cats').querySelectorAll('button[data-c]').forEach(b=>b.onclick=()=>{
+    const i=+b.dataset.i,a=b.dataset.c;
+    if(a==='up'&&i>0)[cats[i-1],cats[i]]=[cats[i],cats[i-1]];
+    else if(a==='dn'&&i<cats.length-1)[cats[i+1],cats[i]]=[cats[i],cats[i+1]];
+    else if(a==='rm'){if(!confirm('Remover "'+cats[i]+'"?'))return;cats.splice(i,1)}
+    else if(a==='ren'){const v=(prompt('Novo nome:',cats[i])||'').trim();if(!v)return;cats[i]=v}
+    redo()});
 }
 function renderLists(){
   const rows=Object.entries(lists).filter(([k,v])=>v&&typeof v==='object')
@@ -448,7 +477,7 @@ function renderLists(){
    <td><span class="tag ${p.active!==false?'ok':'er'}">${p.active!==false?'Ativa':'Inativa'}</span></td>
    <td><span class="tag ${p.isAdult?'er':'mu'}">${p.isAdult?'+18':'normal'}</span></td><td>${p.orderIndex||0}</td>
    <td class="row"><button data-a="act" data-k="${esc(k)}">${p.active!==false?'Desativar':'Ativar'}</button>
-   <button data-a="adult" data-k="${esc(k)}">+18</button><button data-a="url" data-k="${esc(k)}">Ver URL</button>
+   <button data-a="adult" data-k="${esc(k)}">+18</button><button data-a="url" data-k="${esc(k)}">Ver URL</button><button data-a="cat" data-k="${esc(k)}">Categoria</button>
    <button class="dan" data-a="del" data-k="${esc(k)}">Excluir</button></td></tr>`).join('');
   $('t-lists').innerHTML=`<div class="card"><h3 style="margin-top:0">Nova lista</h3><div class="grid">
    <div><label>Título</label><input id="nt"></div><div><label>URL M3U</label><input id="nu"></div>
@@ -457,6 +486,7 @@ function renderLists(){
    <div><label>&nbsp;</label><label><input id="na" type="checkbox" style="width:auto"> Conteúdo adulto (+18)</label></div></div>
    <div class="row" style="margin-top:10px"><button class="pri" id="nadd">Adicionar</button><button id="lr">Atualizar</button></div></div>
    <div class="card tbl">   <table><tr><th>Lista</th><th>URL</th><th>Categoria</th><th>Status</th><th>Tipo</th><th>Ordem</th><th>Ações</th></tr>${rows||'<tr><td colspan=7 class="mu">Nenhuma lista.</td></tr>'}</table></div>`;
+  $('t-lists').insertAdjacentHTML('beforeend','<div id="t-cats">'+catsHtml()+'</div>');bindCats();
   $('lr').onclick=loadLists;$('nadd').onclick=addList;
      $('t-lists').querySelectorAll('span[data-u]').forEach(async s=>{const p=lists[s.dataset.u]||{};s.textContent=await decUrl(p.encryptedUrl||p.url)||'-'});
   $('t-lists').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>listAction(b.dataset.a,b.dataset.k));
@@ -475,6 +505,8 @@ async function addList(){
 async function listAction(a,k){
   const p=lists[k];if(!p)return;
   if(a==='url'){try{return alert(await decUrl(p.encryptedUrl||p.url))}catch(e){return toast(e.message)}}
+  if(a==='cat'){const v=(prompt('Categoria da lista (tv, filmes, series, animes, adult ou outra):',p.category||'tv')||'').trim().toLowerCase();
+    if(!v)return;return act(async()=>{await db('PATCH','masterPlaylists/'+k,{category:v});p.category=v;renderLists()},'Categoria alterada.')}
   if(a==='del'){if(!confirm('Excluir a lista "'+(p.title||k)+'"?'))return;
     return act(async()=>{await db('DELETE','masterPlaylists/'+k);delete lists[k];renderLists()},'Excluída.')}
   const patch=a==='act'?{active:!(p.active!==false)}:{isAdult:!p.isAdult,...(!p.isAdult?{category:'adult'}:{})};
