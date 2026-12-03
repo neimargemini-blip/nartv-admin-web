@@ -289,7 +289,7 @@ function start(){
 $('btnLogin').onclick=login;$('pass').onkeydown=e=>{if(e.key==='Enter')login()};
 $('btnOut').onclick=logout;
 $('tabs').onclick=e=>{const t=e.target.dataset&&e.target.dataset.t;if(t)show(t)};
-$('apiKey').value=LS.getItem('nartv_web_apikey')||'';
+$('apiKey').value=LS.getItem('nartv_web_apikey')||'AIzaSyB9kVfV5ObA5M5NiCHzIDSX_t_SYVsmwrk';
 if(S&&jwt(S.idToken).admin===true)start();
 </script>
 </body>
