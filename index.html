@@ -40,26 +40,30 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
 .chk{display:flex;align-items:center;gap:8px;border:1px solid var(--bd);border-radius:8px;padding:6px 8px;margin-top:6px}
 .chk input{width:auto}
 @media(max-width:600px){
-  header{gap:8px;padding:10px 12px}
-  header h1{flex:1}
+  header{gap:4px 8px;padding:6px 10px}
+  header h1{flex:1;font-size:16px}
   #who{max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #tabs{order:3;flex:0 0 100%;flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
   #tabs button{flex:0 0 auto;white-space:nowrap}
   button{min-height:44px}
   input,select,textarea{font-size:16px;min-height:44px}
   input[type=checkbox],input[type=radio]{min-height:0;width:auto}
-  main{padding:10px}
+  main{padding:8px}
   #login{margin:8vh 12px}
   .grid{grid-template-columns:minmax(0,1fr)}
-  .card{padding:12px}
+  .card{padding:10px;margin-bottom:8px}
+  .stats{gap:6px;margin-bottom:8px}
+  .stat{padding:7px}
+  .stat b{font-size:19px}
   .md{max-height:calc(100dvh - 24px)}
   #msg{width:max-content;max-width:calc(100% - 24px);overflow-wrap:anywhere}
   .tbl table,.tbl tbody,.tbl tr,.tbl td{display:block;width:100%}
   .tbl tr:first-child{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
-  .tbl tr:not(:first-child){border:1px solid var(--bd);border-radius:10px;margin-bottom:10px;padding:4px 10px}
-  .tbl td{padding:8px 0;overflow-wrap:anywhere}
+  .tbl tr:not(:first-child){border:1px solid var(--bd);border-radius:10px;margin-bottom:6px;padding:2px 8px}
+  .tbl td{display:flow-root;padding:5px 0;overflow-wrap:anywhere}
   .tbl td:last-child{border-bottom:0}
-  .tbl td:not([colspan])::before{content:attr(data-label);display:block;color:var(--mu);font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:3px}
+  .tbl td:not([colspan])::before{content:attr(data-label);display:block;color:var(--mu);font-size:11px;font-weight:700;text-transform:uppercase}
+  .tbl td:not(.row):not([colspan])::before{float:left;width:34%;padding-right:8px}
   .tbl td.row{display:flex}
   .tbl td.row::before{flex-basis:100%}
 }
