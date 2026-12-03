@@ -38,7 +38,7 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
 <div id="login" class="card">
   <h1>NARTV Admin Web</h1>
   <p class="mu">Acesso restrito ao administrador.</p>
-  <label>API Key do Firebase (Web)</label><input id="apiKey" autocomplete="off">
+  <label>API Key do Firebase (Web)</label><input id="apiKey" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="AIza...">
   <label>E-mail</label><input id="email" type="email" autocomplete="username">
   <label>Senha</label><input id="pass" type="password" autocomplete="current-password">
   <div class="row" style="margin-top:12px"><button class="pri" id="btnLogin">Entrar</button></div>
@@ -86,11 +86,18 @@ function saveSession(d){
 }
 async function login(){
   $('loginErr').textContent='';
-  const key=$('apiKey').value.trim(); if(key) LS.setItem('nartv_web_apikey',key);
+  const key=$('apiKey').value.replace(/\s+/g,''); $('apiKey').value=key; if(key) LS.setItem('nartv_web_apikey',key);
+  if(!LS.getItem('nartv_web_apikey')){$('loginErr').textContent='Informe a API Key.';return}
+  $('loginErr').textContent='Entrando...';
   try{
     const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(LS.getItem('nartv_web_apikey')||''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value,returnSecureToken:true})});
     const d=await r.json();
-    if(!r.ok) throw new Error(d.error&&d.error.message||'Falha no login');
+    if(!r.ok){
+      const m=(d.error&&d.error.message)||'Falha no login';
+      const tips={'API_KEY_INVALID':'API Key inválida.','INVALID_LOGIN_CREDENTIALS':'E-mail ou senha incorretos.','INVALID_PASSWORD':'Senha incorreta.','EMAIL_NOT_FOUND':'E-mail não cadastrado.','TOO_MANY_ATTEMPTS_TRY_LATER':'Muitas tentativas, aguarde.'};
+      const hit=Object.keys(tips).find(k=>m.includes(k)||(d.error&&JSON.stringify(d.error).includes(k)));
+      throw new Error((hit?tips[hit]+' ':'')+'['+m+']'+(m.toLowerCase().includes('referer')||m.toLowerCase().includes('blocked')?' A chave tem restrição: libere https://neimargemini-blip.github.io/* no Google Cloud.':''));
+    }
     if(jwt(d.idToken).admin!==true) throw new Error('Esta conta não tem permissão de administrador.');
     saveSession(d); $('pass').value=''; start();
   }catch(e){$('loginErr').textContent=e.message}
