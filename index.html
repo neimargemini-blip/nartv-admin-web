@@ -32,6 +32,13 @@ th{color:var(--mu);font-size:12px;text-transform:uppercase}
 label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
 #msg{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--ac);padding:10px 16px;border-radius:10px;display:none;z-index:9}
 .hide{display:none!important}
+.mb{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:20;display:flex;align-items:center;justify-content:center;padding:12px}
+.md{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;max-width:560px;width:100%;max-height:90vh;overflow:auto}
+.stats{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:14px}
+.stat{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;text-align:center}
+.stat b{display:block;font-size:22px;color:var(--ac)}
+.chk{display:flex;align-items:center;gap:8px;border:1px solid var(--bd);border-radius:8px;padding:6px 8px;margin-top:6px}
+.chk input{width:auto}
 </style>
 </head>
 <body>
@@ -50,6 +57,7 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
   <h1>NARTV Admin Web</h1>
   <nav id="tabs">
     <button data-t="devices" class="on">Dispositivos</button>
+    <button data-t="pf">Cadastro PF</button>
     <button data-t="lists">Listas</button>
     <button data-t="msg">Mensagem</button>
     <button data-t="update">Atualização</button>
@@ -60,6 +68,7 @@ label{display:block;color:var(--mu);font-size:12px;margin:8px 0 3px}
 </header>
 <main>
   <section id="t-devices"></section>
+  <section id="t-pf" class="hide"></section>
   <section id="t-lists" class="hide"></section>
   <section id="t-msg" class="hide"></section>
   <section id="t-update" class="hide"></section>
@@ -173,6 +182,7 @@ function renderDevices(){
   const q=($('dq')&&$('dq').value||'').toLowerCase();
   const now=Date.now();
   const rows=Object.entries(devices).filter(([id,d])=>{
+    if(!d||typeof d!=='object'||d.deleted)return false;
     const c=d.customer||{};return !q||[id,d.name,c.fullName,c.clientCode,c.phone].join(' ').toLowerCase().includes(q)
   }).sort((a,b)=>(b[1].lastSeen||0)-(a[1].lastSeen||0)).map(([id,d])=>{
     const c=d.customer||{};const on=d.lastSeen&&now-d.lastSeen<5*60*1000;const exp=d.licenseExpiresAt||0;
@@ -196,6 +206,228 @@ async function deviceAction(a,id){
   else if(a==='adult')patch={adultUnlocked:!d.adultUnlocked,adultRequested:false};
   else if(a==='add30'){const base=Math.max(Date.now(),d.licenseExpiresAt||0);patch={authorized:true,licenseExpiresAt:base+30*864e5}}
   await act(async()=>{await db('PATCH','devices/'+encodeURIComponent(id),patch);Object.assign(d,patch);renderDevices()});
+}
+
+/* Cadastro PF (mesmas regras do admin do celular) */
+let pfView='dev',pfFilter='TODOS',pfQ='';
+const cpfDigits=v=>String(v||'').replace(/\D/g,'');
+function cpfOk(v){
+  if(!String(v||'').trim())return true;
+  const c=cpfDigits(v);if(c.length!==11||/^(\d)\1+$/.test(c))return false;
+  const dg=n=>{let s=0;for(let i=0;i<n;i++)s+=(+c[i])*(n+1-i);const r=s%11;return r<2?0:11-r};
+  return dg(9)===+c[9]&&dg(10)===+c[10];
+}
+const normCode=v=>String(v||'').trim().toUpperCase();
+const isReg=c=>!!c&&!!(c.fullName||c.cpf||c.phone||c.clientCode);
+const arr=v=>Array.isArray(v)?v.filter(x=>x!=null):(v&&typeof v==='object'?Object.values(v):[]);
+const liveDevs=()=>Object.entries(devices).filter(([,d])=>d&&typeof d==='object'&&!d.deleted);
+const isOnline=d=>!!d.lastSeen&&Date.now()-d.lastSeen<5*60*1000;
+const clientKey=(id,c)=>normCode(c.clientCode)||cpfDigits(c.cpf)||'DEVICE:'+id;
+const licOk=d=>!(d.licenseExpiresAt>0)||d.licenseExpiresAt>=Date.now();
+const isActive=d=>((d.customer||{}).active!==false)&&!!d.authorized&&licOk(d);
+async function sha256hex(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+function modal(html){closeModal();const m=document.createElement('div');m.className='mb';m.id='modal';m.innerHTML='<div class="md">'+html+'</div>';document.body.appendChild(m);return m}
+function closeModal(){const m=$('modal');if(m)m.remove()}
+function nextCode(){
+  let max=0;const re=/(?:cli-?|c-?)?(\d+)/i;
+  for(const d of Object.values(devices)){
+    const c=normCode(((d||{}).customer||{}).clientCode);
+    if(c){const m=re.exec(c);if(m){const n=parseInt(m[1],10)||0;if(n>max)max=n}}
+  }
+  const n=max>0?max+1:liveDevs().filter(([,d])=>isReg(d.customer)).length+1;
+  return 'CLI-'+String(n).padStart(3,'0');
+}
+function uniquePF(){
+  const seen=new Map();
+  liveDevs().forEach(([,d])=>{const c=d.customer;if(isReg(c)&&normCode(c.clientCode)&&!seen.has(normCode(c.clientCode)))seen.set(normCode(c.clientCode),c)});
+  return [...seen.values()].sort((a,b)=>String(a.fullName||'').toLowerCase().localeCompare(String(b.fullName||'').toLowerCase()));
+}
+async function loadPF(){
+  const el=$('t-pf');el.innerHTML='<p class="mu">Carregando...</p>';
+  try{const r=await Promise.all([db('GET','devices'),db('GET','masterPlaylists')]);devices=r[0]||{};lists=r[1]||{}}
+  catch(e){el.innerHTML='<p class="er">'+esc(e.message)+'</p>';return}
+  renderPF();
+}
+function renderPF(){
+  const q=pfQ.trim().toLowerCase(),all=liveDevs();
+  const reg=all.filter(([,d])=>isReg(d.customer));
+  const uniq=new Set(reg.map(([id,d])=>clientKey(id,d.customer)));
+  const match=(id,d)=>{const c=d.customer||{};return !q||[d.name,id,c.fullName,c.cpf,c.clientCode,c.phone,c.email,c.city].join(' ').toLowerCase().includes(q)};
+  let devs=all.filter(([id,d])=>match(id,d)).sort((a,b)=>(isOnline(b[1])-isOnline(a[1]))||(((b[1].customer||{}).active!==false)-((a[1].customer||{}).active!==false))||((b[1].lastSeen||0)-(a[1].lastSeen||0)));
+  if(pfFilter==='ONLINE')devs=devs.filter(([,d])=>isOnline(d));
+  else if(pfFilter==='ATIVOS')devs=devs.filter(([,d])=>isActive(d));
+  else if(pfFilter==='PENDENTES')devs=devs.filter(([,d])=>!isActive(d));
+  const stats=[['Online',all.filter(([,d])=>isOnline(d)).length],['Cadastrados',reg.length],['Clientes (PF)',uniq.size],['Ativos',all.filter(([,d])=>(d.customer||{}).active!==false&&d.authorized).length],['Pendentes/Inativos',all.filter(([,d])=>!isActive(d)).length]]
+    .map(([l,n])=>`<div class="stat"><b>${n}</b><span class="mu">${l}</span></div>`).join('');
+  let body;
+  if(pfView==='cat'){
+    const groups=new Map();
+    reg.forEach(([id,d])=>{const k=clientKey(id,d.customer);const g=groups.get(k)||[];g.push([id,d]);groups.set(k,g)});
+    const rows=[...groups.values()].map(g=>({rep:g.find(([,d])=>d.customer.fullName)||g[0],n:g.length}))
+      .filter(x=>match(x.rep[0],x.rep[1])).sort((a,b)=>String(a.rep[1].customer.fullName||'').toLowerCase().localeCompare(String(b.rep[1].customer.fullName||'').toLowerCase()))
+      .map(({rep:[id,d],n})=>{const c=d.customer;return `<tr><td><b>${esc(c.fullName||'-')}</b><br><span class="mu">${esc(c.clientCode||'')}</span></td>
+      <td>${esc(c.cpf||'-')}</td><td>${esc(c.phone||'-')}<br><span class="mu">${esc(c.email||'')}</span></td><td>${esc(c.city||'-')}</td><td>${n}</td>
+      <td class="row"><button data-a="edit" data-id="${esc(id)}">Editar</button></td></tr>`}).join('');
+    body=`<div class="card tbl"><table><tr><th>Titular</th><th>CPF</th><th>Contato</th><th>Cidade</th><th>Aparelhos</th><th>Ações</th></tr>${rows||'<tr><td colspan=6 class="mu">Nenhuma PF cadastrada.</td></tr>'}</table></div>`;
+  }else{
+    const rows=devs.map(([id,d])=>{const c=d.customer||{},r=isReg(c),on=isOnline(d),act=c.active!==false;
+      return `<tr><td><b>${esc(d.name||'Dispositivo')}</b><br><span class="mu">${esc(id.slice(0,18))} • ${esc(d.platform||'')} ${esc(d.appVersion||'')}</span></td>
+      <td>${r?`${esc(c.fullName||'-')}<br><span class="mu">${esc(c.clientCode||'')}${c.cpf?' • '+esc(c.cpf):''}</span>`:'<span class="mu">Sem cadastro</span>'}</td>
+      <td><span class="tag ${on?'ok':'mu'}">${on?'ONLINE':'offline'}</span> <span class="tag ${act?'ok':'er'}">${act?'Ativo':'Inativo'}</span></td>
+      <td><span class="tag ${d.authorized?'ok':'er'}">${d.authorized?'Liberado':'Bloqueado'}</span><br><span class="mu">até ${fmtDate(d.licenseExpiresAt||0)}</span></td>
+      <td class="row"><button class="pri" data-a="edit" data-id="${esc(id)}">${r?'Editar PF':'Cadastrar PF'}</button>
+      ${r?`<button data-a="toggle" data-id="${esc(id)}">${act?'Inativar':'Ativar'}</button>`:''}
+      <button data-a="adult" data-id="${esc(id)}">${d.adultUnlocked?'Bloquear +18':'Liberar +18'}</button>
+      <button class="dan" data-a="del" data-id="${esc(id)}">Excluir</button></td></tr>`}).join('');
+    body=`<div class="card tbl"><table><tr><th>Aparelho</th><th>Cliente</th><th>Status</th><th>Licença</th><th>Ações</th></tr>${rows||'<tr><td colspan=5 class="mu">Nenhum aparelho.</td></tr>'}</table></div>`;
+  }
+  const fb=['TODOS','ONLINE','ATIVOS','PENDENTES'].map(f=>`<button data-f="${f}" class="${pfFilter===f?'on':''}">${f[0]+f.slice(1).toLowerCase()}</button>`).join('');
+  $('t-pf').innerHTML=`<div class="card"><h3 style="margin-top:0">Cadastro &amp; Gestão de Clientes</h3>
+   <div class="row"><button data-a="renum">Renumerar Todos</button><button data-a="merge">Mesclar Clientes</button><button id="pfr">Atualizar</button></div></div>
+   <div class="stats">${stats}</div>
+   <div class="card row"><button data-v="dev" class="${pfView==='dev'?'on':''}">Aparelhos</button><button data-v="cat" class="${pfView==='cat'?'on':''}">Catálogo de PF (${uniq.size})</button>
+   <input id="pfq" placeholder="Buscar nome, CPF, código, telefone, e-mail, cidade..." value="${esc(pfQ)}" style="max-width:360px">
+   ${pfView==='dev'?fb:''}</div>${body}`;
+  const s=$('t-pf');
+  $('pfq').oninput=e=>{pfQ=e.target.value;renderPF();const n=$('pfq');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
+  $('pfr').onclick=loadPF;
+  s.querySelectorAll('button[data-v]').forEach(b=>b.onclick=()=>{pfView=b.dataset.v;renderPF()});
+  s.querySelectorAll('button[data-f]').forEach(b=>b.onclick=()=>{pfFilter=b.dataset.f;renderPF()});
+  s.querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>pfAction(b.dataset.a,b.dataset.id));
+}
+function pfAction(a,id){
+  if(a==='edit')return pfForm(id);
+  if(a==='toggle')return pfToggle(id);
+  if(a==='adult')return act(async()=>{const d=devices[id]||{};const p={adultUnlocked:!d.adultUnlocked,adultRequested:false};await db('PATCH','devices/'+encodeURIComponent(id),p);Object.assign(d,p);renderPF()});
+  if(a==='del')return pfDelete(id);
+  if(a==='renum')return pfRenumber();
+  if(a==='merge')return pfMerge();
+}
+function pfFields(c,locked){
+  const f=(k,l,ph,ex)=>`<label>${l}</label><input id="pf_${k}" value="${esc(c[k]||'')}" placeholder="${ph||''}" ${ex||''}>`;
+  return `<label>Código do Cliente (Autonumerado)</label><input id="pf_code" value="${esc(c.clientCode||'')}" readonly>
+  <p class="mu" style="margin:3px 0">${locked?'Código único do cliente; não pode ser transferido após o cadastro.':'Código único gerado automaticamente para o novo titular.'}</p>
+  ${f('fullName','Nome Completo')}
+  <div class="grid">${f('cpf','CPF','000.000.000-00')}${f('phone','WhatsApp / Tel','(00) 00000-0000')}</div>
+  <p class="mu" style="margin:3px 0">CPF opcional. Se informado, precisa ser válido.</p>
+  ${f('email','E-mail','cliente@email.com')}${f('city','Cidade / UF')}${f('address','Endereço Completo')}
+  <label>Observações</label><textarea id="pf_notes" rows="2">${esc(c.notes||'')}</textarea>`;
+}
+function pfRead(){
+  const v=k=>$('pf_'+k).value.trim();
+  return {clientCode:normCode(v('code')),fullName:v('fullName'),cpf:v('cpf'),phone:v('phone'),email:v('email'),city:v('city'),address:v('address'),notes:v('notes')};
+}
+function pfForm(id){
+  const d=devices[id]||{},ex=d.customer||{},locked=!!ex.clientCode,auto=ex.clientCode||nextCode();
+  const picker=locked?'':`<label>Vincular a uma PF</label><select id="pf_pick"><option value="">Novo titular • ${esc(auto)}</option>${uniquePF().map(c=>`<option value="${esc(normCode(c.clientCode))}">${esc(c.fullName||'Nome não informado')} • ${esc(c.clientCode)} • CPF ${esc(c.cpf||'N/A')}</option>`).join('')}</select>
+    <p class="mu" style="margin:3px 0">Ao escolher uma PF cadastrada, este aparelho usará o código e os dados desse titular.</p>`;
+  const svc=Object.entries(lists).filter(([,p])=>p&&typeof p==='object'&&p.active!==false).sort((a,b)=>String(a[1].title||'').toLowerCase().localeCompare(String(b[1].title||'').toLowerCase()))
+    .map(([k,p])=>{const glob=!arr(p.targetDeviceIds).length;return `<label class="chk"><input type="checkbox" data-svc="${esc(k)}" ${glob?'disabled':''}><span><b>${esc(p.title||k)}</b><br><span class="${glob?'ok':'mu'}">${glob?'Já disponível para todos os clientes':esc(p.category||'')}</span></span></label>`}).join('');
+  modal(`<h3 style="margin-top:0">Cadastro de Pessoa Física (PF)</h3><p class="mu">Vincular dados do cliente ao aparelho (${esc(d.name||id)}):</p>
+    ${picker}${pfFields({...ex,clientCode:auto},locked)}
+    <h4 style="margin:14px 0 0">Serviços e listas para este código</h4><p class="mu" style="margin:3px 0">As listas selecionadas serão disponibilizadas a todos os aparelhos vinculados a este titular.</p>
+    ${svc||'<p class="er">Nenhuma lista ativa está cadastrada.</p>'}
+    <div class="row" style="margin-top:14px"><button class="pri" id="pf_save">Salvar</button><button id="pf_cancel">Cancelar</button></div>`);
+  $('pf_cancel').onclick=closeModal;$('pf_save').onclick=()=>pfSave(id);
+  const pk=$('pf_pick');
+  if(pk)pk.onchange=()=>{const code=pk.value;const c=code?uniquePF().find(x=>normCode(x.clientCode)===code):null;
+    const src=c?c:{};['fullName','cpf','phone','email','city','address','notes'].forEach(k=>$('pf_'+k).value=src[k]||'');$('pf_code').value=c?c.clientCode:auto};
+}
+async function reserveCode(code,id,recs){
+  const key=await sha256hex(code),same=recs.filter(r=>r.code===code);
+  const put=()=>db('PUT','customerCodeIndex/'+key,{ownerDeviceId:(same[0]||{id}).id,registeredAt:Date.now()}).catch(()=>{});
+  let cur;try{cur=await db('GET','customerCodeIndex/'+key)}catch(e){return null}
+  if(cur){
+    const owner=cur.ownerDeviceId||'',rec=recs.find(r=>r.id===owner);
+    if(!owner||!rec||rec.code!==code){
+      if(same.length&&owner&&rec)return 'Este código já pertence a outro cliente e não pode ser transferido.';
+      await put();
+    }
+    return null;
+  }
+  await put();return null;
+}
+async function pfSave(id){
+  const p=pfRead();
+  if(!p.fullName)return toast('Informe o nome completo do titular.');
+  if(!cpfOk(p.cpf))return toast('O CPF informado é inválido. Deixe-o vazio ou informe um CPF válido.');
+  if(!p.clientCode)return toast('O código do cliente não pode ficar vazio.');
+  const ex=(devices[id]||{}).customer||{};
+  const recs=Object.entries(devices).filter(([,x])=>x&&x.customer).map(([k,x])=>({id:k,code:normCode(x.customer.clientCode),at:x.customer.registeredAt||0}));
+  const cur=(recs.find(r=>r.id===id)||{}).code||'';
+  if(cur&&cur!==p.clientCode)return toast('O código deste cadastro já está vinculado e não pode ser alterado.');
+  const svcIds=[...document.querySelectorAll('#modal input[data-svc]:checked')].map(i=>i.dataset.svc);
+  await act(async()=>{
+    const err=await reserveCode(p.clientCode,id,recs);if(err)throw new Error(err);
+    const same=recs.filter(r=>r.code===p.clientCode);
+    const match=[...new Set([...same.map(r=>r.id),id])];
+    const at=Math.min(...[...same.map(r=>r.at),ex.registeredAt||0].filter(t=>t>0),Date.now());
+    const cust={...p,active:ex.active!==false,registeredAt:at};
+    if(ex.planAuthorizedBy){cust.planAuthorizedBy=ex.planAuthorizedBy;cust.planAuthorizedAt=ex.planAuthorizedAt||0}
+    const patch={};match.forEach(k=>patch[k+'/customer']=cust);
+    await db('PATCH','devices',patch);
+    for(const k of svcIds){const pl=lists[k]||{};await db('PATCH','masterPlaylists/'+k,{active:true,targetDeviceIds:[...new Set([...arr(pl.targetDeviceIds),...match])]})}
+    closeModal();await loadPF();
+  },'Cadastro PF de '+p.fullName+' salvo com sucesso!');
+}
+async function pfToggle(id){
+  const c=(devices[id]||{}).customer||{},code=normCode(c.clientCode),now=!(c.active!==false);
+  const ids=code?Object.entries(devices).filter(([,d])=>d&&d.customer&&normCode(d.customer.clientCode)===code).map(([k])=>k):[id];
+  await act(async()=>{
+    const patch={};
+    ids.forEach(k=>{patch[k+'/customer/active']=now;if(now){patch[k+'/customer/planAuthorizedBy']=(S&&S.email)||'web';patch[k+'/customer/planAuthorizedAt']=Date.now()}});
+    await db('PATCH','devices',patch);await loadPF();
+  },now?'Cliente ativado.':'Cliente inativado.');
+}
+async function pfDelete(id){
+  const d=devices[id]||{};
+  if(!confirm('Excluir o aparelho/cadastro "'+(d.name||id)+'"? O aparelho perde o acesso e não poderá se recadastrar.'))return;
+  await act(async()=>{
+    await db('PATCH','devices/'+encodeURIComponent(id),{deviceId:id,deleted:true,banned:true,authorized:false,licenseExpiresAt:0,deletedAt:Date.now(),message:null});
+    await loadPF();
+  },'Cadastro excluído.');
+}
+async function pfRenumber(){
+  if(!confirm('Renumerar todos os clientes sequencialmente (CLI-001, CLI-002...)? Aparelhos do mesmo titular continuam agrupados.'))return;
+  await act(async()=>{
+    const reg=liveDevs().filter(([,d])=>isReg(d.customer));
+    const groups=new Map();
+    reg.forEach(([id,d])=>{const k=normCode(d.customer.clientCode)||id;const g=groups.get(k)||[];g.push([id,d]);groups.set(k,g)});
+    const at=g=>Math.min(...g.map(([,d])=>(d.customer.registeredAt>0?d.customer.registeredAt:(d.firstSeen||0))));
+    const patch={};let n=1;
+    [...groups.values()].sort((a,b)=>at(a)-at(b)).forEach(g=>{const code='CLI-'+String(n++).padStart(3,'0');g.forEach(([id])=>patch[id+'/customer/clientCode']=code)});
+    if(Object.keys(patch).length)await db('PATCH','devices',patch);
+    await loadPF();
+  },'Clientes renumerados com sucesso!');
+}
+function pfMerge(){
+  const pfs=uniquePF();
+  if(pfs.length<2)return toast('É necessário ao menos 2 clientes com código para mesclar.');
+  modal(`<h3 style="margin-top:0">Mesclar Clientes</h3>
+    <p class="mu">Todos os aparelhos dos clientes selecionados passam a usar o código e os dados do cliente principal.</p>
+    <label>Cliente principal (mantém o código)</label><select id="mg_t">${pfs.map(c=>`<option value="${esc(normCode(c.clientCode))}">${esc(c.fullName||'Nome não informado')} • ${esc(c.clientCode)}</option>`).join('')}</select>
+    <div id="mg_s"></div><div id="mg_f"></div>
+    <div class="row" style="margin-top:14px"><button class="pri" id="mg_ok">Mesclar</button><button id="mg_cancel">Cancelar</button></div>`);
+  const fill=()=>{const t=$('mg_t').value,c=pfs.find(x=>normCode(x.clientCode)===t)||{};
+    $('mg_s').innerHTML='<label>Clientes a unificar</label>'+pfs.filter(x=>normCode(x.clientCode)!==t).map(x=>`<label class="chk"><input type="checkbox" data-src="${esc(normCode(x.clientCode))}"><span>${esc(x.fullName||'Nome não informado')} • ${esc(x.clientCode)}</span></label>`).join('');
+    $('mg_f').innerHTML=pfFields(c,true)};
+  $('mg_t').onchange=fill;fill();
+  $('mg_cancel').onclick=closeModal;
+  $('mg_ok').onclick=async()=>{
+    const target=$('mg_t').value,srcs=[...document.querySelectorAll('#modal input[data-src]:checked')].map(i=>i.dataset.src);
+    const p=pfRead();
+    if(!srcs.length)return toast('Selecione ao menos um cliente para mesclar.');
+    if(!p.fullName)return toast('Informe o nome completo do titular.');
+    if(!cpfOk(p.cpf))return toast('O CPF informado é inválido.');
+    await act(async()=>{
+      const codes=new Set([...srcs,target]);
+      const aff=Object.entries(devices).filter(([,d])=>d&&d.customer&&codes.has(normCode(d.customer.clientCode)));
+      const tc=(pfs.find(x=>normCode(x.clientCode)===target)||{});
+      const at=Math.min(...aff.map(([,d])=>d.customer.registeredAt||0).filter(t=>t>0),Date.now());
+      const patch={};aff.forEach(([k])=>patch[k+'/customer']={...p,clientCode:target,active:tc.active!==false,registeredAt:at});
+      await db('PATCH','devices',patch);closeModal();await loadPF();
+    },'Clientes mesclados com sucesso sob o código '+target+'!');
+  };
 }
 
 /* Listas */
@@ -276,10 +508,10 @@ function renderCfg(){
 }
 
 /* Navegação */
-const loaders={devices:loadDevices,lists:loadLists,msg:renderMsg,update:loadUpdate,cfg:renderCfg};
+const loaders={devices:loadDevices,pf:loadPF,lists:loadLists,msg:renderMsg,update:loadUpdate,cfg:renderCfg};
 function show(t){
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
-  ['devices','lists','msg','update','cfg'].forEach(x=>$('t-'+x).classList.toggle('hide',x!==t));
+  ['devices','pf','lists','msg','update','cfg'].forEach(x=>$('t-'+x).classList.toggle('hide',x!==t));
   loaders[t]();
 }
 function start(){
