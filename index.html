@@ -151,8 +151,9 @@ function md5(s){
   }
   const out=new Uint8Array(16);[a0,b0,c0,d0].forEach((v,i)=>{for(let j=0;j<4;j++)out[i*4+j]=(v>>>(j*8))&255});return out;
 }
-async function aesKey(usage){
-  const salt=LS.getItem('nartv_web_salt')||''; if(!salt) throw new Error('Configure a chave de criptografia na aba Config.');
+const DEFAULT_SALT='nartv2_vault_secure_guard_aes256_protect_2026';
+async function aesKey(usage,saltOverride){
+  const salt=saltOverride||LS.getItem('nartv_web_salt')||DEFAULT_SALT;
   const k=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt));
   return {key:await crypto.subtle.importKey('raw',k,{name:'AES-CBC'},false,[usage]),iv:md5(salt)};
 }
@@ -164,10 +165,13 @@ async function encUrl(plain){
 }
 async function decUrl(c){
   if(!c||!c.startsWith('ENC:'))return c||'';
-  try{const {key,iv}=await aesKey('decrypt');
-    const raw=Uint8Array.from(atob(c.slice(4)),x=>x.charCodeAt(0));
-    return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-CBC',iv},key,raw));
-  }catch(e){return '(não foi possível descriptografar)'}
+  const raw=Uint8Array.from(atob(c.slice(4)),x=>x.charCodeAt(0));
+  for(const s of [null,DEFAULT_SALT]){
+    try{const {key,iv}=await aesKey('decrypt',s);
+      return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-CBC',iv},key,raw));
+    }catch(e){}
+  }
+  return '(não foi possível descriptografar)';
 }
 
 /* Dispositivos */
@@ -440,7 +444,7 @@ async function loadLists(){
 function renderLists(){
   const rows=Object.entries(lists).filter(([k,v])=>v&&typeof v==='object')
    .sort((a,b)=>(a[1].orderIndex||0)-(b[1].orderIndex||0)).map(([k,p])=>`<tr>
-   <td><b>${esc(p.title||k)}</b><br><span class="mu">${esc(k)}</span></td><td>${esc(p.category||'-')}</td>
+   <td><b>${esc(p.title||k)}</b><br><span class="mu">${esc(k)}</span></td><td style="word-break:break-all;max-width:320px"><span class="mu" data-u="${esc(k)}">...</span></td><td>${esc(p.category||'-')}</td>
    <td><span class="tag ${p.active!==false?'ok':'er'}">${p.active!==false?'Ativa':'Inativa'}</span></td>
    <td><span class="tag ${p.isAdult?'er':'mu'}">${p.isAdult?'+18':'normal'}</span></td><td>${p.orderIndex||0}</td>
    <td class="row"><button data-a="act" data-k="${esc(k)}">${p.active!==false?'Desativar':'Ativar'}</button>
@@ -452,8 +456,9 @@ function renderLists(){
    <div><label>Ordem</label><input id="no" type="number" value="0"></div>
    <div><label>&nbsp;</label><label><input id="na" type="checkbox" style="width:auto"> Conteúdo adulto (+18)</label></div></div>
    <div class="row" style="margin-top:10px"><button class="pri" id="nadd">Adicionar</button><button id="lr">Atualizar</button></div></div>
-   <div class="card tbl"><table><tr><th>Lista</th><th>Categoria</th><th>Status</th><th>Tipo</th><th>Ordem</th><th>Ações</th></tr>${rows||'<tr><td colspan=6 class="mu">Nenhuma lista.</td></tr>'}</table></div>`;
+   <div class="card tbl">   <table><tr><th>Lista</th><th>URL</th><th>Categoria</th><th>Status</th><th>Tipo</th><th>Ordem</th><th>Ações</th></tr>${rows||'<tr><td colspan=7 class="mu">Nenhuma lista.</td></tr>'}</table></div>`;
   $('lr').onclick=loadLists;$('nadd').onclick=addList;
+     $('t-lists').querySelectorAll('span[data-u]').forEach(async s=>{const p=lists[s.dataset.u]||{};s.textContent=await decUrl(p.encryptedUrl||p.url)||'-'});
   $('t-lists').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>listAction(b.dataset.a,b.dataset.k));
 }
 async function addList(){
@@ -462,7 +467,8 @@ async function addList(){
   const adult=$('na').checked;let cat=$('nc').value.trim().toLowerCase()||'tv';if(adult)cat='adult';
   await act(async()=>{
     const key='web_'+Date.now().toString(36);
-    const obj={title,encryptedUrl:await encUrl(url),isAdult:adult,category:cat,active:true,targetDeviceIds:[],orderIndex:parseInt($('no').value||'0',10)};
+    const enc=await encUrl(url);
+    const obj={title,url:enc,encryptedUrl:enc,isAdult:adult,category:cat,active:true,targetDeviceIds:[],orderIndex:parseInt($('no').value||'0',10)};
     await db('PUT','masterPlaylists/'+key,obj);lists[key]=obj;renderLists();
   },'Lista adicionada!');
 }
@@ -502,7 +508,7 @@ async function loadUpdate(){
 function renderCfg(){
   $('t-cfg').innerHTML=`<div class="card"><h3 style="margin-top:0">Chave de criptografia das listas</h3>
   <p class="mu">Necessária para adicionar listas e ver URLs. Fica salva apenas neste navegador.</p>
-  <input id="salt" type="password" value="${esc(LS.getItem('nartv_web_salt')||'')}">
+  <input id="salt" type="password" value="${esc(LS.getItem('nartv_web_salt')||DEFAULT_SALT)}">
   <div class="row" style="margin-top:10px"><button class="pri" id="ss">Salvar</button></div></div>`;
   $('ss').onclick=()=>{LS.setItem('nartv_web_salt',$('salt').value.trim());toast('Chave salva neste navegador.')};
 }
