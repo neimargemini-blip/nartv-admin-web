@@ -266,7 +266,7 @@ function renderDevices(){
     <td class="row"><button data-a="auth" data-id="${esc(id)}">${d.banned?'Desbanir':d.authorized?'Bloquear':'Liberar'}</button>
     <button data-a="add30" data-id="${esc(id)}">+30d</button>
     <button data-a="adult" data-id="${esc(id)}">+18</button></td></tr>`}).join('');
-  $('t-devices').innerHTML=`<div class="card row"><input id="dq" placeholder="Buscar por nome, cliente, cidade..." value="${esc(q)}" style="max-width:340px"><button id="dr">Atualizar</button><button id="dreg" class="pri">Recadastrar por ID</button><span class="mu">${Object.keys(devices).length} dispositivos</span></div>
+  $('t-devices').innerHTML=`<div class="card row"><input id="dq" placeholder="Buscar por nome, cliente, cidade..." value="${esc(q)}" style="max-width:340px"><button id="dr">Atualizar</button><button id="dreg" class="pri">+ Cadastrar novo dispositivo</button><span class="mu">${Object.keys(devices).length} dispositivos</span></div>
   <div class="card tbl"><table><tr><th>Aparelho</th><th>Cliente</th><th>Cidade da conexão</th><th>Modo</th><th>Status</th><th>Licença</th><th>Adulto</th><th>Ações</th></tr>${rows||'<tr><td colspan=8 class="mu">Nenhum dispositivo.</td></tr>'}</table></div>`;
   const dq=$('dq');dq.oninput=()=>{renderDevices();const n=$('dq');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
   $('dr').onclick=loadDevices;$('dreg').onclick=deviceRegisterForm;
@@ -281,13 +281,13 @@ async function deviceAction(a,id){
 }
 
 function deviceRegisterForm(){
-  modal(`<h3 style="margin-top:0">Recadastrar / Reativar por ID</h3><p class="mu">Informe o ID do aparelho. Se ele não existir, será criado e liberado por 30 dias.</p>
-    <label>ID do aparelho</label><input id="rg_id" autocomplete="off"><label>Nome (opcional)</label><input id="rg_name">
+  modal(`<h3 style="margin-top:0">Cadastrar novo dispositivo</h3><p class="mu">Informe o código (ID) do aparelho. Se ele não existir, será criado; se já existir, será reativado. Em ambos os casos é liberado por 30 dias.</p>
+    <label>Código do aparelho</label><input id="rg_id" autocomplete="off"><label>Nome (opcional)</label><input id="rg_name">
     <div class="row" style="margin-top:14px"><button class="pri" id="rg_ok">Cadastrar e liberar</button><button id="rg_cancel">Cancelar</button></div>`);
   $('rg_cancel').onclick=closeModal;
   $('rg_ok').onclick=async()=>{
     const id=$('rg_id').value.trim(),name=$('rg_name').value.trim();
-    if(!/^[A-Za-z0-9_-]+$/.test(id)){toast('ID inválido (use letras, números, _ e -).');return}
+    if(!/^[A-Za-z0-9_-]+$/.test(id)){toast('Código inválido (use letras, números, _ e -).');return}
     await act(async()=>{
       const cur=await db('GET','devices/'+encodeURIComponent(id));
       const now=Date.now();
