@@ -272,12 +272,15 @@ function renderDevices(){
   $('dr').onclick=loadDevices;$('dreg').onclick=deviceRegisterForm;
   $('t-devices').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>deviceAction(b.dataset.a,b.dataset.id));
 }
+const activate=(d,days)=>{const p={authorized:true,banned:false,licenseExpiresAt:Math.max(Date.now(),Number(d&&d.licenseExpiresAt)||0)+days*864e5};
+  if(d&&d.customer&&d.customer.active===false)p['customer/active']=true;return p};
+function applyPatch(d,patch){for(const[k,v]of Object.entries(patch)){if(k==='customer/active')d.customer=Object.assign({},d.customer,{active:v});else d[k]=v}}
 async function deviceAction(a,id){
   const d=devices[id]||{};let patch;
-  if(a==='auth')patch=d.banned||!d.authorized?{authorized:true,banned:false,licenseExpiresAt:Math.max(Date.now(),d.licenseExpiresAt||0)+30*864e5}:{authorized:false};
+  if(a==='auth')patch=d.banned||!d.authorized||(d.customer&&d.customer.active===false)?activate(d,30):{authorized:false};
   else if(a==='adult')patch={adultUnlocked:!d.adultUnlocked,adultRequested:false};
-  else if(a==='add30'){const base=Math.max(Date.now(),d.licenseExpiresAt||0);patch={authorized:true,banned:false,licenseExpiresAt:base+30*864e5}}
-  await act(async()=>{await db('PATCH','devices/'+encodeURIComponent(id),patch);Object.assign(d,patch);renderDevices()});
+  else if(a==='add30')patch=activate(d,30);
+  await act(async()=>{await db('PATCH','devices/'+encodeURIComponent(id),patch);applyPatch(d,patch);renderDevices()});
 }
 
 function deviceRegisterForm(){
@@ -291,10 +294,10 @@ function deviceRegisterForm(){
     await act(async()=>{
       const cur=await db('GET','devices/'+encodeURIComponent(id));
       const now=Date.now();
-      const patch={authorized:true,banned:false,licenseExpiresAt:Math.max(now,(cur&&cur.licenseExpiresAt)||0)+30*864e5,authorizedByAdmin:'Painel Web',authorizedAt:now};
+      const patch=Object.assign(activate(cur,30),{authorizedByAdmin:'Painel Web',authorizedAt:now});
       if(!cur)Object.assign(patch,{deviceId:id,name:name||id,platform:'TV',firstSeen:now});
       await db('PATCH','devices/'+encodeURIComponent(id),patch);
-      devices[id]=Object.assign(devices[id]||{},cur||{},patch);
+      devices[id]=Object.assign(devices[id]||{},cur||{});applyPatch(devices[id],patch);
       closeModal();renderDevices();toast('Aparelho '+id+' liberado.');
     });
   };
